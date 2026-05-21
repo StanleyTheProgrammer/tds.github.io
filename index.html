@@ -1,1 +1,717 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Quiz Tower Shooter</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; }
+        html, body { width:100%; height:100%; overflow:hidden; background:#111; touch-action:manipulation; }
+        #renderCanvas {
+            position:fixed; top:0; left:0; width:100%; height:100%;
+            outline:none; touch-action:none;
+        }
+        .ui-overlay {
+            position:fixed; top:0; left:0; width:100%; height:100%;
+            pointer-events:none; z-index:10;
+        }
+        .ui-overlay > * { pointer-events:auto; }
+        #joystick-zone {
+            position:absolute; bottom:6vmin; left:6vmin;
+            width:30vmin; height:30vmin;
+            background:rgba(255,255,255,0.08); border-radius:50%;
+        }
+        #fire-btn {
+            position:absolute; bottom:6vmin; right:6vmin;
+            width:20vmin; height:20vmin;
+            background:rgba(255,80,80,0.9); border-radius:50%;
+            display:flex; align-items:center; justify-content:center;
+            font-size:4vmin; font-weight:bold; color:white;
+            user-select:none; touch-action:manipulation;
+            box-shadow:0 0 2vmin rgba(255,0,0,0.6);
+        }
+        .top-bar {
+            position:absolute; top:2vmin; left:2vmin; right:2vmin;
+            display:flex; justify-content:space-between; align-items:center;
+            color:white; font-size:3.5vmin; text-shadow:0 0 1vmin black;
+        }
+        #money-display { background:rgba(0,0,0,0.6); padding:1vmin 2vmin; border-radius:1vmin; }
+        #health-display { background:rgba(0,0,0,0.6); padding:1vmin 2vmin; border-radius:1vmin; }
+        #wave-display  { background:rgba(0,0,0,0.6); padding:1vmin 2vmin; border-radius:1vmin; }
+        #weapon-display{ background:rgba(0,0,0,0.6); padding:1vmin 2vmin; border-radius:1vmin; }
+        .btn {
+            padding:1.5vmin 3vmin; border:none; border-radius:2vmin;
+            font-size:3.5vmin; font-weight:bold; color:white;
+            background:rgba(0,120,200,0.9); cursor:pointer;
+            touch-action:manipulation; box-shadow:0 0.5vmin 1vmin rgba(0,0,0,0.5);
+        }
+        #shop-btn { position:absolute; top:2vmin; right:2vmin; }
+        #tower-btn { position:absolute; bottom:28vmin; left:50%; transform:translateX(-50%); }
+        .modal {
+            position:fixed; top:0; left:0; width:100%; height:100%;
+            background:rgba(0,0,0,0.85); display:flex; align-items:center;
+            justify-content:center; z-index:100; flex-direction:column;
+            color:white; font-size:4vmin; text-align:center;
+        }
+        .modal input {
+            font-size:5vmin; padding:1.5vmin; margin:2vmin; width:70%;
+            border-radius:1vmin; border:none; text-align:center;
+        }
+        .shop-list { max-height:60vh; overflow-y:auto; width:80%; }
+        .shop-item { display:flex; justify-content:space-between; align-items:center;
+            background:rgba(255,255,255,0.15); margin:1vmin 0; padding:2vmin;
+            border-radius:1vmin; }
+        .shop-item button { font-size:3.5vmin; padding:1vmin 2vmin; }
+    </style>
+</head>
+<body>
+    <canvas id="renderCanvas"></canvas>
 
+    <!-- HUD -->
+    <div class="ui-overlay">
+        <div class="top-bar">
+            <span id="money-display">💰 100</span>
+            <span id="health-display">❤️ 100</span>
+            <span id="wave-display">🌊 easy</span>
+            <span id="weapon-display">🔫 pistol</span>
+        </div>
+        <button id="shop-btn" class="btn">🏪 Shop</button>
+        <button id="tower-btn" class="btn">🏗️ Place Tower</button>
+        <div id="joystick-zone"></div>
+        <div id="fire-btn">🔥</div>
+    </div>
+
+    <!-- Question Modal -->
+    <div id="question-modal" class="modal" style="display:none;">
+        <div id="question-text"></div>
+        <input type="text" id="answer-input" placeholder="Your answer" autocomplete="off">
+        <button id="submit-answer" class="btn">Submit</button>
+        <div id="question-feedback" style="color:orange; margin-top:1vmin;"></div>
+    </div>
+
+    <!-- Shop Modal -->
+    <div id="shop-modal" class="modal" style="display:none;">
+        <h2>Shop</h2>
+        <div class="shop-list" id="weapon-list"></div>
+        <button id="upgrade-towers-btn" class="btn" style="margin-top:2vmin;">🔧 Upgrade Towers ($30)</button>
+        <button id="close-shop" class="btn" style="margin-top:2vmin; background:gray;">Close</button>
+    </div>
+
+    <!-- Game Over Modal -->
+    <div id="gameover-modal" class="modal" style="display:none;">
+        <h2>Game Over</h2>
+        <p id="gameover-wave"></p>
+        <button id="restart-btn" class="btn">Restart</button>
+    </div>
+
+    <!-- Libraries -->
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+    <script src="https://unpkg.com/nipplejs@0.10.1/dist/nipplejs.js"></script>
+
+    <script>
+        (function() {
+            // ---------- Fallback questions (now in {q, a} format) ----------
+            const FALLBACK_QUESTIONS = [
+                { q: "What is 2+2?", a: "4" },
+                { q: "Capital of France?", a: "paris" },
+                { q: "How many continents are there?", a: "7" },
+                { q: "Speed of light (km/s)?", a: "300000" },
+                { q: "Square root of 144?", a: "12" },
+                { q: "Chemical symbol for gold?", a: "au" },
+                { q: "First element on periodic table?", a: "hydrogen" },
+                { q: "Value of Pi (2 decimals)?", a: "3.14" },
+                { q: "Largest planet in solar system?", a: "jupiter" },
+                { q: "How many bones in adult human body?", a: "206" },
+                { q: "Who painted Mona Lisa?", a: "da vinci" },
+                { q: "Year of first moon landing?", a: "1969" },
+                { q: "Fastest land animal?", a: "cheetah" },
+                { q: "What gas do plants absorb?", a: "co2" },
+                { q: "What is the powerhouse of the cell?", a: "mitochondria" }
+            ];
+
+            // ---------- Difficulty order ----------
+            const DIFFICULTIES = [
+                "easy","medium","hard","difficult","challenging","intense",
+                "remorseless","insane","extreme","terrifying","catastrophic",
+                "horrific","unreal","nil","XD"
+            ];
+            const BOSS_WAVES = ["difficult","insane","catastrophic"];
+
+            // ---------- Game state ----------
+            let canvas, engine, scene, camera;
+            let playerMesh, playerHealth = 100, maxPlayerHealth = 100;
+            let money = 100;
+            let currentWaveIndex = -1;          // -1 = not started
+            let waveActive = false;
+            let enemies = [], bullets = [], towers = [];
+            let playerDirection = new BABYLON.Vector3(1,0,0);
+            let playerVelocity = new BABYLON.Vector3(0,0,0);
+            let moveInput = new BABYLON.Vector2(0,0);
+            let firing = false;
+            let weaponCooldown = 0;
+            let currentWeaponId = 'pistol';
+            let weaponOwned = { pistol:true, smg:false, shotgun:false, rifle:false, sniper:false };
+            const WEAPONS = {
+                pistol: { name:'Pistol', damage:10, fireRate:0.4, bulletSpeed:15, spread:0.02, price:0, bullets:1 },
+                smg:    { name:'SMG',    damage:7,  fireRate:0.12, bulletSpeed:18, spread:0.08, price:80, bullets:1 },
+                shotgun:{ name:'Shotgun',damage:8,  fireRate:0.7, bulletSpeed:12, spread:0.3, price:120, bullets:5 },
+                rifle:  { name:'Rifle',  damage:20, fireRate:0.5, bulletSpeed:25, spread:0.01, price:200, bullets:1 },
+                sniper: { name:'Sniper', damage:35, fireRate:1.2, bulletSpeed:35, spread:0, price:350, bullets:1 }
+            };
+            let placementMode = false;
+            let towerUpgradeCost = 30;
+            const TOWER_RANGE = 8;
+            let questions = [];
+            let spawnQueue = [];
+            let spawnTimer = 0;
+            let gameOver = false;
+
+            // ---------- DOM refs ----------
+            const moneyDisplay = document.getElementById('money-display');
+            const healthDisplay = document.getElementById('health-display');
+            const waveDisplay = document.getElementById('wave-display');
+            const weaponDisplay = document.getElementById('weapon-display');
+            const shopBtn = document.getElementById('shop-btn');
+            const towerBtn = document.getElementById('tower-btn');
+            const fireBtn = document.getElementById('fire-btn');
+            const questionModal = document.getElementById('question-modal');
+            const questionText = document.getElementById('question-text');
+            const answerInput = document.getElementById('answer-input');
+            const submitAnswer = document.getElementById('submit-answer');
+            const questionFeedback = document.getElementById('question-feedback');
+            const shopModal = document.getElementById('shop-modal');
+            const weaponListDiv = document.getElementById('weapon-list');
+            const upgradeTowersBtn = document.getElementById('upgrade-towers-btn');
+            const closeShopBtn = document.getElementById('close-shop');
+            const gameoverModal = document.getElementById('gameover-modal');
+            const gameoverWave = document.getElementById('gameover-wave');
+            const restartBtn = document.getElementById('restart-btn');
+
+            // ---------- Load questions (supports q/a and question/answer) ----------
+            async function loadQuestions() {
+                try {
+                    const resp = await fetch('questions.json');
+                    if (!resp.ok) throw new Error('no file');
+                    questions = await resp.json();
+                    if (!Array.isArray(questions) || questions.length === 0) throw new Error('empty');
+                    questions = questions.map(q => ({
+                        question: q.q || q.question || "?",
+                        answer: (q.a || q.answer || "yes").toLowerCase().trim()
+                    }));
+                } catch(e) {
+                    questions = FALLBACK_QUESTIONS.map(q => ({
+                        question: q.q || q.question || "?",
+                        answer: (q.a || q.answer || "yes").toLowerCase().trim()
+                    }));
+                }
+            }
+
+            // ---------- Babylon init ----------
+            function initBabylon() {
+                canvas = document.getElementById('renderCanvas');
+                engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: false, stencil: true });
+                scene = new BABYLON.Scene(engine);
+                scene.clearColor = new BABYLON.Color4(0.2, 0.3, 0.4, 1);
+
+                // Camera - fixed top-down
+                camera = new BABYLON.FreeCamera("camera", new BABYLON.Vector3(0, 22, 0), scene);
+                camera.setTarget(BABYLON.Vector3.Zero());
+                camera.inputs.clear();
+                camera.mode = BABYLON.Camera.ORTHOGRAPHIC_CAMERA;
+                let aspect = engine.getAspectRatio();
+                let orthoSize = 12;
+                camera.orthoTop = orthoSize;
+                camera.orthoBottom = -orthoSize;
+                camera.orthoLeft = -orthoSize * aspect;
+                camera.orthoRight = orthoSize * aspect;
+
+                // Lights
+                new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0,1,0), scene);
+                let dirLight = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-0.5, -1, 0.3), scene);
+                dirLight.intensity = 0.8;
+
+                // Ground
+                let ground = BABYLON.MeshBuilder.CreateGround("ground", {width:30, height:30}, scene);
+                let groundMat = new BABYLON.StandardMaterial("groundMat", scene);
+                groundMat.diffuseColor = new BABYLON.Color3(0.25, 0.35, 0.25);
+                ground.material = groundMat;
+                ground.receiveShadows = true;
+
+                // Player
+                let playerBody = BABYLON.MeshBuilder.CreateCylinder("playerBody", {height:1.8, diameter:1}, scene);
+                playerBody.position.y = 0.9;
+                let playerHead = BABYLON.MeshBuilder.CreateSphere("playerHead", {diameter:0.8}, scene);
+                playerHead.position.y = 2.0;
+                playerMesh = new BABYLON.Mesh("playerRoot", scene);
+                playerBody.parent = playerMesh;
+                playerHead.parent = playerMesh;
+                playerMesh.position = new BABYLON.Vector3(0, 0, 0);
+                let playerMat = new BABYLON.StandardMaterial("playerMat", scene);
+                playerMat.diffuseColor = new BABYLON.Color3(0.2, 0.6, 0.9);
+                playerBody.material = playerMat;
+                playerHead.material = playerMat;
+                playerMesh._boundingRadius = 0.7;
+            }
+
+            // ---------- Spawn bullet from player ----------
+            function spawnPlayerBullet(direction, weapon) {
+                let bulletMesh = BABYLON.MeshBuilder.CreateSphere("bullet", {diameter:0.25}, scene);
+                let mat = new BABYLON.StandardMaterial("bulletMat", scene);
+                mat.diffuseColor = new BABYLON.Color3(1, 0.9, 0.2);
+                bulletMesh.material = mat;
+                bulletMesh.position = playerMesh.position.clone();
+                bulletMesh.position.y = 1.2;
+                bulletMesh._dir = direction.clone().normalize();
+                bulletMesh._speed = weapon.bulletSpeed;
+                bulletMesh._damage = weapon.damage;
+                bulletMesh._fromPlayer = true;
+                bullets.push(bulletMesh);
+            }
+
+            // ---------- Spawn tower bullet ----------
+            function spawnTowerBullet(tower, target) {
+                let bulletMesh = BABYLON.MeshBuilder.CreateSphere("towerBullet", {diameter:0.2}, scene);
+                let mat = new BABYLON.StandardMaterial("tBulletMat", scene);
+                mat.diffuseColor = new BABYLON.Color3(0.9, 0.3, 0.1);
+                bulletMesh.material = mat;
+                bulletMesh.position = tower._turret.getAbsolutePosition().clone();
+                bulletMesh._dir = target.getAbsolutePosition().subtract(bulletMesh.position).normalize();
+                bulletMesh._speed = 12;
+                bulletMesh._damage = tower._damage;
+                bulletMesh._fromPlayer = false;
+                bullets.push(bulletMesh);
+            }
+
+            // ---------- Create enemy ----------
+            function createEnemy(type, pos) {
+                let enemy;
+                if (type === 'boss') {
+                    enemy = BABYLON.MeshBuilder.CreateBox("boss", {size:2.5}, scene);
+                    enemy._health = 150;
+                    enemy._maxHealth = 150;
+                    enemy._damage = 15;
+                    enemy._speed = 1.8;
+                    enemy._boss = true;
+                    enemy._shootCooldown = 0;
+                } else {
+                    enemy = BABYLON.MeshBuilder.CreateCylinder("enemy", {height:1.5, diameter:1}, scene);
+                    enemy._health = 30;
+                    enemy._maxHealth = 30;
+                    enemy._damage = 8;
+                    enemy._speed = 2.5;
+                    enemy._boss = false;
+                }
+                let mat = new BABYLON.StandardMaterial("enemyMat", scene);
+                mat.diffuseColor = type==='boss' ? new BABYLON.Color3(0.8,0.1,0.1) : new BABYLON.Color3(0.9,0.2,0.2);
+                enemy.material = mat;
+                enemy.position = pos.clone();
+                enemy._boundingRadius = type==='boss' ? 1.3 : 0.7;
+                enemy._money = type==='boss' ? 100 : 10;
+
+                let waveIdx = currentWaveIndex;
+                let healthMul = Math.pow(1.1, waveIdx);
+                let speedMul = Math.pow(1.05, waveIdx);
+                let dmgMul = Math.pow(1.05, waveIdx);
+                enemy._health *= healthMul;
+                enemy._maxHealth = enemy._health;
+                enemy._speed *= speedMul;
+                enemy._damage *= dmgMul;
+                enemies.push(enemy);
+                return enemy;
+            }
+
+            // ---------- Create tower ----------
+            function createTower(position) {
+                let base = BABYLON.MeshBuilder.CreateCylinder("towerBase", {height:0.8, diameter:1.2}, scene);
+                base.position.y = 0.4;
+                let turret = BABYLON.MeshBuilder.CreateBox("turret", {width:0.4, height:0.3, depth:1.0}, scene);
+                turret.position.y = 1.1;
+                let towerRoot = new BABYLON.Mesh("towerRoot", scene);
+                base.parent = towerRoot;
+                turret.parent = towerRoot;
+                towerRoot.position = position.clone();
+                towerRoot._turret = turret;
+                towerRoot._level = 1;
+                towerRoot._damage = 12;
+                towerRoot._fireRate = 0.8;
+                towerRoot._cooldown = 0;
+                towerRoot._range = TOWER_RANGE;
+                let mat = new BABYLON.StandardMaterial("towerMat", scene);
+                mat.diffuseColor = new BABYLON.Color3(0.5,0.5,0.6);
+                base.material = mat;
+                turret.material = mat;
+                towers.push(towerRoot);
+                return towerRoot;
+            }
+
+            function upgradeTower(tower) {
+                if (tower._level >= 3) return false;
+                let cost = tower._level === 1 ? 30 : 60;
+                if (money < cost) return false;
+                money -= cost;
+                tower._level++;
+                tower._damage += 6;
+                tower._fireRate = Math.max(0.3, tower._fireRate - 0.15);
+                tower._range += 1.5;
+                tower.scaling = new BABYLON.Vector3(1 + 0.15*(tower._level-1), 1, 1 + 0.15*(tower._level-1));
+                return true;
+            }
+
+            // ---------- Wave management ----------
+            function startWave() {
+                if (gameOver) return;
+                waveActive = true;
+                spawnQueue = [];
+                spawnTimer = 0;
+                let diff = DIFFICULTIES[currentWaveIndex];
+                let enemyCount = currentWaveIndex + 3;
+                let isBossWave = BOSS_WAVES.includes(diff);
+                if (isBossWave) enemyCount = Math.max(2, enemyCount - 1);
+
+                for (let i = 0; i < enemyCount; i++) {
+                    spawnQueue.push({ type:'normal', delay: i * 1.2 });
+                }
+                if (isBossWave) {
+                    spawnQueue.push({ type:'boss', delay: enemyCount * 1.2 + 1.5 });
+                }
+                updateHUD();
+            }
+
+            function checkWaveEnd() {
+                if (!waveActive) return;
+                if (enemies.length === 0 && spawnQueue.length === 0) {
+                    waveActive = false;
+                    if (currentWaveIndex + 1 >= DIFFICULTIES.length) {
+                        gameoverWave.textContent = 'You survived all waves!';
+                        gameoverModal.style.display = 'flex';
+                        gameOver = true;
+                        return;
+                    }
+                    showQuestion();
+                }
+            }
+
+            // ---------- Question modal (random question) ----------
+            function showQuestion() {
+                if (questions.length === 0) {
+                    questionText.textContent = "No questions available. Answer: yes";
+                    questionFeedback.textContent = '';
+                    questionModal.style.display = 'flex';
+                    answerInput.focus();
+                    return;
+                }
+                const randomIndex = Math.floor(Math.random() * questions.length);
+                const q = questions[randomIndex];
+                questionText.textContent = `Next wave: ${DIFFICULTIES[currentWaveIndex + 1].toUpperCase()}\n${q.question}`;
+                questionModal.dataset.correctAnswer = q.answer;
+                answerInput.value = '';
+                questionFeedback.textContent = '';
+                questionModal.style.display = 'flex';
+                answerInput.focus();
+            }
+
+            function answerQuestion() {
+                const correctAns = questionModal.dataset.correctAnswer || 'yes';
+                const playerAns = answerInput.value.trim().toLowerCase();
+                if (playerAns === correctAns) {
+                    questionModal.style.display = 'none';
+                    currentWaveIndex++;
+                    updateHUD();
+                    startWave();
+                } else {
+                    questionFeedback.textContent = 'Incorrect, try again!';
+                    answerInput.value = '';
+                }
+            }
+
+            function spawnEnemiesOverTime(deltaTime) {
+                if (!waveActive || spawnQueue.length === 0) return;
+                spawnTimer += deltaTime;
+                while (spawnQueue.length > 0 && spawnTimer >= spawnQueue[0].delay) {
+                    let task = spawnQueue.shift();
+                    let angle = Math.random() * Math.PI * 2;
+                    let dist = 14;
+                    let pos = new BABYLON.Vector3(Math.cos(angle)*dist, 0, Math.sin(angle)*dist);
+                    createEnemy(task.type, pos);
+                }
+            }
+
+            // ---------- Collision & damage ----------
+            function updateBullets(deltaTime) {
+                for (let i = bullets.length-1; i >= 0; i--) {
+                    let b = bullets[i];
+                    b.position.addInPlace(b._dir.scale(b._speed * deltaTime));
+                    if (Math.abs(b.position.x) > 16 || Math.abs(b.position.z) > 16 || b.position.y < -2) {
+                        b.dispose();
+                        bullets.splice(i,1);
+                        continue;
+                    }
+                    if (b._fromPlayer) {
+                        for (let j = enemies.length-1; j >= 0; j--) {
+                            let e = enemies[j];
+                            if (BABYLON.Vector3.Distance(b.position, e.position) < (b._boundingRadius||0.3) + e._boundingRadius) {
+                                e._health -= b._damage;
+                                b.dispose();
+                                bullets.splice(i,1);
+                                if (e._health <= 0) {
+                                    money += e._money;
+                                    e.dispose();
+                                    enemies.splice(j,1);
+                                }
+                                break;
+                            }
+                        }
+                    } else {
+                        if (BABYLON.Vector3.Distance(b.position, playerMesh.position) < 1.0) {
+                            playerHealth -= b._damage;
+                            b.dispose();
+                            bullets.splice(i,1);
+                            if (playerHealth <= 0) {
+                                playerHealth = 0;
+                                gameOver = true;
+                                gameoverWave.textContent = `Wave: ${DIFFICULTIES[currentWaveIndex] || 'none'}`;
+                                gameoverModal.style.display = 'flex';
+                            }
+                        }
+                    }
+                }
+            }
+
+            function updateEnemies(deltaTime) {
+                for (let e of enemies) {
+                    let toPlayer = playerMesh.position.subtract(e.position);
+                    let dist = toPlayer.length();
+                    if (dist > 0.5) {
+                        toPlayer.normalize();
+                        e.position.addInPlace(toPlayer.scale(e._speed * deltaTime));
+                    }
+                    if (e._boss) {
+                        e._shootCooldown -= deltaTime;
+                        if (e._shootCooldown <= 0 && dist < 12) {
+                            e._shootCooldown = 2.0;
+                            let dir = playerMesh.position.subtract(e.position).normalize();
+                            let bullet = BABYLON.MeshBuilder.CreateSphere("eBullet", {diameter:0.35}, scene);
+                            bullet.position = e.position.clone(); bullet.position.y = 1.5;
+                            let mat = new BABYLON.StandardMaterial("eBulletMat", scene);
+                            mat.diffuseColor = new BABYLON.Color3(1,0.3,0.3);
+                            bullet.material = mat;
+                            bullet._dir = dir;
+                            bullet._speed = 7;
+                            bullet._damage = e._damage;
+                            bullet._fromPlayer = false;
+                            bullets.push(bullet);
+                        }
+                    }
+                    if (dist < 1.5) {
+                        playerHealth -= e._damage * deltaTime * 0.8;
+                        if (playerHealth <= 0) {
+                            playerHealth = 0;
+                            gameOver = true;
+                            gameoverWave.textContent = `Wave: ${DIFFICULTIES[currentWaveIndex] || 'none'}`;
+                            gameoverModal.style.display = 'flex';
+                        }
+                    }
+                }
+            }
+
+            function updateTowers(deltaTime) {
+                for (let t of towers) {
+                    t._cooldown -= deltaTime;
+                    if (t._cooldown > 0) continue;
+                    let bestEnemy = null;
+                    let bestDist = Infinity;
+                    for (let e of enemies) {
+                        let d = BABYLON.Vector3.Distance(t.position, e.position);
+                        if (d < t._range && d < bestDist) {
+                            bestDist = d;
+                            bestEnemy = e;
+                        }
+                    }
+                    if (bestEnemy) {
+                        let dir = bestEnemy.position.subtract(t.position);
+                        dir.y = 0;
+                        let angle = Math.atan2(dir.x, dir.z);
+                        t._turret.rotation.y = angle;
+                        spawnTowerBullet(t, bestEnemy);
+                        t._cooldown = t._fireRate;
+                    }
+                }
+            }
+
+            // ---------- Player shooting ----------
+            function handleShooting(deltaTime) {
+                weaponCooldown -= deltaTime;
+                if (firing && weaponCooldown <= 0) {
+                    let weapon = WEAPONS[currentWeaponId];
+                    weaponCooldown = weapon.fireRate;
+                    let baseDir = playerDirection.clone();
+                    for (let i = 0; i < weapon.bullets; i++) {
+                        let dir = baseDir.clone();
+                        if (weapon.spread > 0) {
+                            let angle = (Math.random() - 0.5) * weapon.spread * 2;
+                            dir = new BABYLON.Vector3(
+                                Math.cos(angle)*dir.x - Math.sin(angle)*dir.z,
+                                0,
+                                Math.sin(angle)*dir.x + Math.cos(angle)*dir.z
+                            ).normalize();
+                        }
+                        spawnPlayerBullet(dir, weapon);
+                    }
+                }
+            }
+
+            // ---------- UI updates ----------
+            function updateHUD() {
+                moneyDisplay.textContent = `💰 ${Math.floor(money)}`;
+                healthDisplay.textContent = `❤️ ${Math.ceil(playerHealth)}`;
+                waveDisplay.textContent = `🌊 ${DIFFICULTIES[currentWaveIndex] || 'none'}`;
+                weaponDisplay.textContent = `🔫 ${WEAPONS[currentWeaponId].name}`;
+                towerBtn.textContent = placementMode ? '🏗️ Placing...' : '🏗️ Place Tower ($50)';
+                upgradeTowersBtn.textContent = `🔧 Upgrade All Towers ($${towerUpgradeCost})`;
+            }
+
+            function buildShop() {
+                weaponListDiv.innerHTML = '';
+                for (let [id, w] of Object.entries(WEAPONS)) {
+                    let div = document.createElement('div');
+                    div.className = 'shop-item';
+                    let info = document.createElement('span');
+                    info.textContent = `${w.name} - DMG:${w.damage} RATE:${(1/w.fireRate).toFixed(1)}/s`;
+                    let btn = document.createElement('button');
+                    btn.className = 'btn';
+                    if (!weaponOwned[id]) {
+                        btn.textContent = `Buy $${w.price}`;
+                        btn.onclick = () => {
+                            if (money >= w.price) {
+                                money -= w.price;
+                                weaponOwned[id] = true;
+                                currentWeaponId = id;
+                                buildShop();
+                                updateHUD();
+                            }
+                        };
+                    } else {
+                        btn.textContent = currentWeaponId === id ? 'Equipped' : 'Equip';
+                        btn.style.background = currentWeaponId === id ? 'green' : '';
+                        btn.onclick = () => {
+                            currentWeaponId = id;
+                            buildShop();
+                            updateHUD();
+                        };
+                    }
+                    div.appendChild(info);
+                    div.appendChild(btn);
+                    weaponListDiv.appendChild(div);
+                }
+            }
+
+            // ---------- Input setup ----------
+            function setupInput() {
+                let joystick = nipplejs.create({
+                    zone: document.getElementById('joystick-zone'),
+                    mode: 'static',
+                    position: { left:'50%', top:'50%' },
+                    color: 'white',
+                    size: 140
+                });
+                joystick.on('move', (evt, data) => {
+                    moveInput.x = data.vector.x;
+                    moveInput.y = -data.vector.y;
+                });
+                joystick.on('end', () => {
+                    moveInput.x = 0; moveInput.y = 0;
+                });
+
+                fireBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); firing = true; });
+                fireBtn.addEventListener('pointerup', (e) => { e.preventDefault(); firing = false; });
+                fireBtn.addEventListener('pointerleave', (e) => { firing = false; });
+
+                canvas.addEventListener('pointerdown', (ev) => {
+                    if (!placementMode) return;
+                    let pick = scene.pick(ev.offsetX, ev.offsetY);
+                    if (pick.hit && pick.pickedMesh && pick.pickedMesh.name === 'ground') {
+                        if (money >= 50) {
+                            money -= 50;
+                            let pos = pick.pickedPoint.clone();
+                            pos.y = 0;
+                            createTower(pos);
+                            placementMode = false;
+                            updateHUD();
+                        }
+                    }
+                });
+
+                towerBtn.addEventListener('click', () => {
+                    placementMode = !placementMode;
+                    updateHUD();
+                });
+
+                shopBtn.addEventListener('click', () => {
+                    buildShop();
+                    shopModal.style.display = 'flex';
+                });
+                closeShopBtn.addEventListener('click', () => {
+                    shopModal.style.display = 'none';
+                });
+                upgradeTowersBtn.addEventListener('click', () => {
+                    let anyUpgraded = false;
+                    for (let t of towers) {
+                        if (upgradeTower(t)) anyUpgraded = true;
+                    }
+                    if (!anyUpgraded) alert('Cannot upgrade further or not enough money.');
+                    updateHUD();
+                });
+
+                submitAnswer.addEventListener('click', answerQuestion);
+                answerInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') answerQuestion(); });
+
+                restartBtn.addEventListener('click', () => location.reload());
+                canvas.addEventListener('touchstart', (e) => e.preventDefault());
+            }
+
+            // ---------- Game loop ----------
+            function gameLoop() {
+                if (gameOver) {
+                    scene.render();
+                    return;
+                }
+                let deltaTime = engine.getDeltaTime() / 1000;
+                if (deltaTime > 0.1) deltaTime = 0.1;
+
+                if (moveInput.length() > 0.1) {
+                    let angle = Math.atan2(moveInput.x, moveInput.y);
+                    playerDirection = new BABYLON.Vector3(Math.sin(angle), 0, Math.cos(angle));
+                    playerVelocity = playerDirection.scale(5 * deltaTime);
+                    playerMesh.position.addInPlace(playerVelocity);
+                    playerMesh.rotation.y = angle;
+                }
+
+                playerMesh.position.x = Math.max(-14, Math.min(14, playerMesh.position.x));
+                playerMesh.position.z = Math.max(-14, Math.min(14, playerMesh.position.z));
+
+                handleShooting(deltaTime);
+                spawnEnemiesOverTime(deltaTime);
+                updateBullets(deltaTime);
+                updateEnemies(deltaTime);
+                updateTowers(deltaTime);
+                checkWaveEnd();
+
+                updateHUD();
+                scene.render();
+            }
+
+            // ---------- Start ----------
+            window.addEventListener('load', async () => {
+                await loadQuestions();
+                initBabylon();
+                setupInput();
+                engine.runRenderLoop(gameLoop);
+                currentWaveIndex = -1;
+                showQuestion();
+                window.addEventListener('resize', () => engine.resize());
+            });
+        })();
+    </script>
+</body>
+</html>
